@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { generateMosaic, type MosaicOptions, type MosaicResult } from "@/lib/mosaicEngine";
 import { downloadMosaicPng, exportReelVideo } from "@/lib/exportReel";
 import { consumeExportSlot, DAILY_EXPORT_LIMIT, getRemainingExports } from "@/lib/rateLimit";
@@ -9,14 +9,16 @@ import { ControlsBar } from "@/components/ControlsBar";
 import { MosaicViewer } from "@/components/MosaicViewer";
 
 const DEFAULT_OPTIONS: MosaicOptions = {
-  cols: 38,
+  cols: 36,
   contrast: 1.45,
   brightness: 0.05,
   invert: true,
-  outputWidth: 4000,
+  outputWidth: 1800, // fast on mobile; PNG export upgrades to 4000px
 };
 
 export default function HomePage() {
+  const renderIdRef = useRef(0);
+
   const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
   const [options, setOptions] = useState<MosaicOptions>(DEFAULT_OPTIONS);
   const [result, setResult] = useState<MosaicResult | null>(null);
@@ -31,29 +33,43 @@ export default function HomePage() {
   }, []);
 
   const renderMosaic = useCallback(async (img: HTMLImageElement, opts: MosaicOptions) => {
+    const id = ++renderIdRef.current;
     setLoading(true);
     setError(null);
     try {
-      setResult(await generateMosaic(img, opts));
+      const next = await generateMosaic(img, opts);
+      if (id === renderIdRef.current) setResult(next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate mosaic.");
+      if (id === renderIdRef.current) {
+        setError(err instanceof Error ? err.message : "Failed to generate mosaic.");
+      }
     } finally {
-      setLoading(false);
+      if (id === renderIdRef.current) setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     if (!sourceImg) return;
-    const t = setTimeout(() => void renderMosaic(sourceImg, options), 150);
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 768;
+    const t = setTimeout(() => void renderMosaic(sourceImg, options), isMobile ? 260 : 150);
     return () => clearTimeout(t);
   }, [sourceImg, options, renderMosaic]);
 
-  const handleDownloadPng = () => {
-    if (!result) return;
+  const handleDownloadPng = async () => {
+    if (!sourceImg || !result) return;
     const gate = consumeExportSlot();
     setRemainingExports(gate.remaining);
     if (!gate.allowed) return;
-    downloadMosaicPng(result);
+    setLoading(true);
+    setError(null);
+    try {
+      const hd = await generateMosaic(sourceImg, { ...options, outputWidth: 4000 });
+      downloadMosaicPng(hd);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "HD PNG export failed.");
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleExportReel = async () => {
@@ -74,13 +90,13 @@ export default function HomePage() {
   };
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-10">
-      <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-zinc-800 pb-6">
+    <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-4 py-8 sm:px-5 sm:py-10">
+      <header className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b border-zinc-800 pb-5 sm:mb-8 sm:pb-6">
         <div>
           <p className="text-xs font-medium uppercase tracking-[0.25em] text-zinc-400">
             Interactive Typographic Mosaic
           </p>
-          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">
+          <h1 className="mt-1 text-2xl font-semibold tracking-tight text-white sm:text-3xl">
             Love in Every Script
           </h1>
         </div>
@@ -96,7 +112,7 @@ export default function HomePage() {
       )}
 
       {!sourceImg ? (
-        <div className="mx-auto my-auto w-full max-w-xl py-12">
+        <div className="mx-auto my-auto w-full max-w-xl py-10 sm:py-12">
           <UploadPanel onImageLoad={(img) => setSourceImg(img)} />
         </div>
       ) : (
@@ -105,7 +121,7 @@ export default function HomePage() {
             {result ? (
               <MosaicViewer result={result} invert={options.invert} />
             ) : (
-              <div className="flex h-[72vh] items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-sm text-zinc-400">
+              <div className="flex h-[58vh] min-h-[360px] items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-sm text-zinc-400 lg:h-[72vh]">
                 Generating mosaic...
               </div>
             )}
@@ -124,7 +140,7 @@ export default function HomePage() {
               setSourceImg(null);
               setResult(null);
             }}
-            onDownloadPng={handleDownloadPng}
+            onDownloadPng={() => void handleDownloadPng()}
             onExportReel={() => void handleExportReel()}
             remainingExports={remainingExports}
             dailyLimit={DAILY_EXPORT_LIMIT}
@@ -134,7 +150,8 @@ export default function HomePage() {
           />
         </div>
       )}
-      <footer className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-xs text-zinc-500">
+
+      <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-6 text-xs text-zinc-500 sm:mt-auto">
         <p>
           Built by{" "}
           <a
@@ -145,7 +162,6 @@ export default function HomePage() {
           >
             Kallol
           </a>
-
         </p>
         <a
           href="https://github.com/Kallol-JU/iLoveU"
