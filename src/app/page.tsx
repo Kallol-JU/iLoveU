@@ -144,16 +144,8 @@ export default function HomePage() {
             className="font-medium text-zinc-300 underline decoration-zinc-600 underline-offset-4 transition hover:text-white hover:decoration-white"
           >
             Kallol
-          </a>{" "}
-          ·{" "}
-          <a
-            href="https://kall0l.me"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="transition hover:text-zinc-300"
-          >
-            kall0l.me
           </a>
+
         </p>
         <a
           href="https://github.com/Kallol-JU/iLoveU"
