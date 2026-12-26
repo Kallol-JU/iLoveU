@@ -1,0 +1,139 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { generateMosaic, type MosaicOptions, type MosaicResult } from "@/lib/mosaicEngine";
+import { downloadMosaicPng, exportReelVideo } from "@/lib/exportReel";
+import { consumeExportSlot, DAILY_EXPORT_LIMIT, getRemainingExports } from "@/lib/rateLimit";
+import { UploadPanel } from "@/components/UploadPanel";
+import { ControlsBar } from "@/components/ControlsBar";
+import { MosaicViewer } from "@/components/MosaicViewer";
+
+const DEFAULT_OPTIONS: MosaicOptions = {
+  cols: 38,
+  contrast: 1.45,
+  brightness: 0.05,
+  invert: true,
+  outputWidth: 4000,
+};
+
+export default function HomePage() {
+  const [sourceImg, setSourceImg] = useState<HTMLImageElement | null>(null);
+  const [options, setOptions] = useState<MosaicOptions>(DEFAULT_OPTIONS);
+  const [result, setResult] = useState<MosaicResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [remainingExports, setRemainingExports] = useState<number>(DAILY_EXPORT_LIMIT);
+  const [exportingReel, setExportingReel] = useState(false);
+  const [reelProgress, setReelProgress] = useState(0);
+
+  useEffect(() => {
+    setRemainingExports(getRemainingExports());
+  }, []);
+
+  const renderMosaic = useCallback(async (img: HTMLImageElement, opts: MosaicOptions) => {
+    setLoading(true);
+    setError(null);
+    try {
+      setResult(await generateMosaic(img, opts));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to generate mosaic.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!sourceImg) return;
+    const t = setTimeout(() => void renderMosaic(sourceImg, options), 150);
+    return () => clearTimeout(t);
+  }, [sourceImg, options, renderMosaic]);
+
+  const handleDownloadPng = () => {
+    if (!result) return;
+    const gate = consumeExportSlot();
+    setRemainingExports(gate.remaining);
+    if (!gate.allowed) return;
+    downloadMosaicPng(result);
+  };
+
+  const handleExportReel = async () => {
+    if (!result) return;
+    const gate = consumeExportSlot();
+    setRemainingExports(gate.remaining);
+    if (!gate.allowed) return;
+    setExportingReel(true);
+    setReelProgress(0);
+    try {
+      await exportReelVideo(result, options.invert, setReelProgress);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Reel export failed.");
+    } finally {
+      setExportingReel(false);
+      setReelProgress(0);
+    }
+  };
+
+  return (
+    <main className="mx-auto flex min-h-screen max-w-6xl flex-col px-5 py-10">
+      <header className="mb-8 flex flex-wrap items-end justify-between gap-4 border-b border-zinc-800 pb-6">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-[0.25em] text-zinc-400">
+            Interactive Typographic Mosaic
+          </p>
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-white">
+            Love in Every Script
+          </h1>
+        </div>
+        <p className="max-w-sm text-sm text-zinc-400">
+          Upload any photo, turn it into B&W &ldquo;I love you&rdquo; in 36 languages, click anywhere to zoom, and export a 9:16 Reel.
+        </p>
+      </header>
+
+      {error && (
+        <div className="mb-5 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+          {error}
+        </div>
+      )}
+
+      {!sourceImg ? (
+        <div className="mx-auto my-auto w-full max-w-xl py-12">
+          <UploadPanel onImageLoad={(img) => setSourceImg(img)} />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
+          <div className="relative min-w-0">
+            {result ? (
+              <MosaicViewer result={result} invert={options.invert} />
+            ) : (
+              <div className="flex h-[72vh] items-center justify-center rounded-2xl border border-zinc-800 bg-zinc-950 text-sm text-zinc-400">
+                Generating mosaic...
+              </div>
+            )}
+            {loading && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-2xl bg-black/45 text-sm text-white backdrop-blur-[2px]">
+                Updating mosaic...
+              </div>
+            )}
+          </div>
+
+          <ControlsBar
+            options={options}
+            onChange={setOptions}
+            onRegenerate={() => sourceImg && void renderMosaic(sourceImg, options)}
+            onUploadNew={() => {
+              setSourceImg(null);
+              setResult(null);
+            }}
+            onDownloadPng={handleDownloadPng}
+            onExportReel={() => void handleExportReel()}
+            remainingExports={remainingExports}
+            dailyLimit={DAILY_EXPORT_LIMIT}
+            exportingReel={exportingReel}
+            reelProgress={reelProgress}
+            disabled={loading || !result}
+          />
+        </div>
+      )}
+    </main>
+  );
+}
